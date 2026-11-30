@@ -8,6 +8,18 @@ Changes are uncommitted. The baseline results below predate the implementation.
 
 ## MCC implementation handoff
 
+Latest validation (Andrew's November 27 run): after rebuilding the Python
+extension with the reconstruction fix, all six Python test methods passed in
+0.949 seconds, including both previously failing subcases. The suite covers
+254 nonconstant labelings against exhaustive depth-two search and 40 depth-three
+pruning/cache/terminal configurations, plus score and input edge cases. The
+historical failure notes below describe the debugging process. Andrew also rebuilt
+the C++ Release targets and passed both CTest suites after the shared-solver
+changes: `CorrectSolutionTest` (7.74 seconds) and `MCCTest` (0.19 seconds),
+7.94 seconds total. Compiler warnings remain; the build succeeded.
+The full 14-dataset evaluation is still outstanding. The assistant has not run
+additional tests since Andrew requested manual testing.
+
 Use `STreeDClassifier(optimization_task="mcc")` or the CLI's `-task mcc`.
 The task is implemented in `include/tasks/mcc.h` and `src/tasks/mcc.cpp`.
 It keeps additive `(FN, FP)` states, recovers TP/TN using the appropriate dataset's
@@ -46,6 +58,16 @@ Added release-active checks for infeasible/unmatched reconstructed nodes and
 invalid split features. These checks are diagnostic safeguards, not a confirmed
 fix for the underlying reconstruction failure. They have not been built or tested
 by the assistant; rebuild the Python extension and rerun the suite manually.
+
+Later November 27 output completed all six Python tests with two subcase errors,
+both in case 4 with terminal solving and bounds enabled (one per cache type).
+The guard reported unmatched reconstruction at root feature 3 with one branching
+node in each child. Updated `ConstructOptimalTree` to use terminal reconstruction
+for a selected depth-two shape even when the search budget permits depth three
+or more. It reconstructs the selected state directly from the data instead of
+depending on the general reconstruction's cached child candidates. This targeted
+change is unbuilt and untested by the assistant; the existing failing subcases
+are the regression checks for Andrew to rerun. General reconstruction guards remain.
 
 Commands for Andrew to run from the repository root:
 

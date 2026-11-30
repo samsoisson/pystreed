@@ -1089,9 +1089,16 @@ namespace STreeD {
 
 		// Special D2 reconstruct
 		if constexpr (OT::use_terminal) {
-			if (!d1 && IsTerminalNode(max_depth, num_nodes)) {
+			// A deeper search can retain a depth-two incumbent. Reconstruct using
+			// its actual shape, not only the search budget: each child with at most
+			// one branching node implies a tree of depth at most two. This avoids
+			// relying on child cache entries changed/pruned during the deeper search.
+			const bool depth_two_shape = sol.num_nodes_left <= 1 && sol.num_nodes_right <= 1;
+			if (!d1 && solver_parameters.use_terminal_solver
+				&& (max_depth <= 2 || depth_two_shape)) {
 				try {
-					return terminal_solver1->ConstructOptimalTree(sol, data, context, max_depth, num_nodes);
+					return terminal_solver1->ConstructOptimalTree(sol, data, context,
+						std::min(max_depth, 2), sol.NumNodes());
 				} catch (...){} // Continue to the default way of reconstructing
 			}
 		}
