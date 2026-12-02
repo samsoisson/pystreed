@@ -97,7 +97,7 @@ def test_empty_intersection_rejected_and_four_graphs_exported(tmp_path):
     with pytest.raises(ValueError, match="No complete datasets"):
         module.aggregate_results(frame)
     aggregate, coverage = module.aggregate_results(frame, "available")
-    aggregate, _ = module.add_seed_statistics(aggregate, coverage, frame)
+    aggregate, _, _ = module.add_seed_statistics(aggregate, coverage, frame)
     output = tmp_path / "graphs"
     output.mkdir()
     module.plot_results(aggregate, output)
@@ -173,7 +173,7 @@ def test_error_bars_use_five_seed_averages_not_dataset_standard_deviations(tmp_p
     pd.DataFrame(rows).to_csv(tmp_path / "trials_accuracy.csv", index=False)
     frame, _ = module.read_summaries(tmp_path)
     aggregate, coverage = module.aggregate_results(frame)
-    statistics, seed_means = module.add_seed_statistics(aggregate, coverage, frame)
+    statistics, seed_means, _ = module.add_seed_statistics(aggregate, coverage, frame)
     assert len(seed_means) == 5
     assert seed_means.accuracy.eq(.5).all()
     assert statistics.accuracy_seed_std.item() == 0
@@ -183,7 +183,7 @@ def test_error_bars_use_five_seed_averages_not_dataset_standard_deviations(tmp_p
             for metric in module.METRICS:
                 row[metric] = (row["seed"] - 11) / 4 * (10 if metric == "training_runtime_s" else 1)
     pd.DataFrame(rows).to_csv(tmp_path / "trials_accuracy.csv", index=False)
-    statistics, _ = module.add_seed_statistics(aggregate, coverage, frame)
+    statistics, _, _ = module.add_seed_statistics(aggregate, coverage, frame)
     assert statistics.accuracy_seed_std.item() == pytest.approx(np.std(np.linspace(0, 1, 5), ddof=1))
 
 

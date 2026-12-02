@@ -2,6 +2,92 @@
 [![Pip install](https://github.com/algtudelft/pystreed/actions/workflows/pip.yml/badge.svg)](https://github.com/algtudelft/pystreed/actions/workflows/pip.yml)
 
 # STreeD: Separable Trees with Dynamic programming
+
+## Reproduce our binary classification results
+
+Our benchmark covers 14 datasets and six configurations: accuracy at depths 4 and 5, and F1 and MCC at depths 3 and 4. Each configuration uses seeds `11–15`, giving 420 final trials.
+
+Every trial uses a stratified 80/20 train/test split and five-fold training-set cross-validation. All objectives select tuning settings by validation MCC. F1 is the binary positive-class score.
+
+### Install
+
+Use Python 3.13.3 and a C++17 compiler. Windows requires Microsoft C++ Build Tools.
+
+```sh
+git clone --branch main https://github.com/samsoisson/pystreed.git
+cd pystreed
+python -m venv build/reproduce-venv
+```
+
+Activate the environment in PowerShell:
+
+```powershell
+.\build\reproduce-venv\Scripts\Activate.ps1
+```
+
+On Linux/macOS:
+
+```sh
+source build/reproduce-venv/bin/activate
+```
+
+Install the recorded dependency versions and build this checkout:
+
+```sh
+python -m pip install --upgrade pip
+python -m pip install "numpy==2.5.3" "pandas==3.1.1" "scikit-learn==1.9.1"
+python -m pip install -e . matplotlib
+```
+
+### Run the experiments
+
+Run these commands from the repository root. The datasets are included in `data/classification/`.
+
+```sh
+python -u examples/binary_classification_trials.py --objective accuracy --time-limit 600 --seeds 11 12 13 14 15
+python -u examples/binary_classification_trials.py --objective f1 --time-limit 600 --seeds 11 12 13 14 15
+python -u examples/binary_classification_trials.py --objective mcc --time-limit 600 --seeds 11 12 13 14 15
+```
+
+Each command runs both default depths for its objective. The 600-second limit applies **per fit**, including individual cross-validation fits.
+
+Accuracy tunes cost-complexity penalties `0, 0.0001, 0.0005, 0.001, 0.005, 0.01`. F1 and MCC tune branching-node caps from `0` through `2**depth - 1`. Preprocessing is fitted independently inside each fold.
+
+Configurations, trial scores, CV results, and summaries are saved under `results/binary_classification/depth3`, `depth4`, and `depth5`.
+
+To continue an interrupted experiment, repeat its command with `--resume`. Add `--retry-failed` to retry recorded failures. Use `--max-depth N` to run a single depth.
+
+### Generate plots and the appendix
+
+```sh
+# Unfiltered plots
+python examples/plot_binary_classification_results.py --dataset-policy available
+
+# Reported plots with the 60-second runtime-overhead filter
+python examples/plot_binary_classification_results.py --dataset-policy available --max-runtime-overhead 60
+
+# LaTeX appendix using the filtered results
+python examples/export_classification_appendix.py
+
+# Comparison against published STreeD refit runtimes
+python examples/plot_paper_runtime_comparison.py --runtime-metric refit_runtime_s
+```
+
+Outputs appear under `results/binary_classification/`:
+
+- `graphs/`: unfiltered plots.
+- `graphs_runtime_filtered/`: filtered plots, configuration averages, seed averages, dataset coverage, and runtime audit.
+- `classification_appendix.tex`: detailed tables.
+- `graphs/paper_comparison/`: published-runtime comparisons.
+
+To include the appendix in LaTeX, add `\usepackage{booktabs,longtable,pdflscape}` to the preamble and use `\input{results/binary_classification/classification_appendix.tex}` after `\appendix`.
+
+The runtime filter excludes timings with more than 60 seconds of recorded fit/refit overhead or time outside recorded fits. Predictive scores remain included. The recorded results exclude five trial runtimes; a fresh run may produce a different count.
+
+Dataset means receive equal weight. Error bars show one sample standard deviation across five seed-level dataset averages. Hardware and system load affect runtimes, and time-limited fits may produce different predictive scores.
+
+## About STreeD
+
 By: Jacobus G. M. van der Linden [(e-mail)](mailto:J.G.M.vanderLinden@tudelft.nl) [(website)](https://kjgm.github.io)
 
 STreeD is a framework for optimal binary decision trees with _separable_ optimization tasks. A separable optimization task is a task that can be optimized separately for the left and right subtree. The current STreeD Framework implements a broad set of such optimization tasks, from group fairness constraints to regression.

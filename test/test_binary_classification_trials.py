@@ -56,6 +56,7 @@ def experiment():
 
 @pytest.mark.parametrize("objective, best_parameter, expected", [
     ("accuracy", "best_cost_complexity", 0.01), ("f1", "best_max_num_nodes", 0),
+    ("mcc", "best_max_num_nodes", 0),
 ])
 def test_trial_uses_disjoint_folds_refits_and_prefers_stronger_tie(monkeypatch, capsys, objective, best_parameter, expected):
     module = experiment()
@@ -116,22 +117,28 @@ def test_rare_class_fails_before_training():
                          np.array([0] * 16 + [1] * 4), 11, [])
 
 
-def test_mcc_exits_before_training_or_creating_output(monkeypatch, capsys, tmp_path):
+def test_mcc_runs_both_depths_with_node_cap_tuning(monkeypatch, tmp_path):
     import sys
     module = experiment()
     assert module.DEFAULT_DEPTHS["mcc"] == (3, 4)
     output = tmp_path / "unused"
     monkeypatch.setattr(sys, "argv", ["trials", "--objective", "mcc", "--output-dir", str(output)])
-    with pytest.raises(SystemExit) as exc:
-        module.main()
-    assert exc.value.code == 0
-    assert capsys.readouterr().err.strip() == "not implemented yet"
+    runs = []
+    monkeypatch.setattr(module, "run_experiment", lambda args: runs.append(args))
+    module.main()
+    assert [run.max_depth for run in runs] == [3, 4]
+    assert [run.output_dir for run in runs] == [output / "depth3", output / "depth4"]
+    assert [module.tuning_parameter(run) for run in runs] == [
+        ("max_num_nodes", list(range(8))), ("max_num_nodes", list(range(16))),
+    ]
+    assert all(run.isolate_fits for run in runs)
     assert not output.exists()
 
 
 @pytest.mark.parametrize("objective, task, key, value", [
     ("accuracy", "cost-complex-accuracy", "cost_complexity", 0.01),
     ("f1", "f1-score", "max_num_nodes", 2),
+    ("mcc", "mcc", "max_num_nodes", 2),
 ])
 def test_model_routes_objective_and_regularization(monkeypatch, objective, task, key, value):
     import sys

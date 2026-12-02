@@ -1,4 +1,4 @@
-"""Evaluate accuracy- or F1-optimized trees on the 14-dataset runtime-reduced benchmark.
+"""Evaluate accuracy-, F1-, or MCC-optimized trees on the 14-dataset runtime-reduced benchmark.
 
 Run from an installed source checkout:
     python examples/binary_classification_trials.py
@@ -36,6 +36,7 @@ from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.preprocessing import LabelEncoder
 
 
+OPTIMIZATION_TASKS = {"accuracy": "cost-complex-accuracy", "f1": "f1-score", "mcc": "mcc"}
 DEFAULT_DEPTHS = {"accuracy": (4, 5), "f1": (3, 4), "mcc": (3, 4)}
 SEEDS = (11, 12, 13, 14, 15)
 METRICS = ("accuracy", "precision", "recall", "f1", "mcc", "training_runtime_s")
@@ -54,9 +55,9 @@ def parse_args():
     parser.add_argument("--data-dir", type=Path, default=root / "data/classification")
     parser.add_argument("--output-dir", type=Path, default=root / "results/binary_classification")
     parser.add_argument("--objective", choices=("accuracy", "f1", "mcc"), default="accuracy",
-                        help="Training objective (default: accuracy); mcc is not implemented yet")
+                        help="Training objective (default: accuracy)")
     parser.add_argument("--max-num-nodes", type=int, nargs="+",
-                        help="F1 branching-node caps to tune (default: 0 through 2**max_depth - 1)")
+                        help="F1/MCC branching-node caps to tune (default: 0 through 2**max_depth - 1)")
     parser.add_argument("--datasets", nargs="+", choices=DATASETS,
                         help="Optional subset of the 14 runtime-reduced benchmark datasets")
     parser.add_argument("--resume", action="store_true", help="Preserve recorded trials and resume unfinished trials")
@@ -65,7 +66,7 @@ def parse_args():
     parser.add_argument("--retry-failed", action="store_true",
                         help="With --resume, retry recorded failures within the selected datasets/seeds")
     parser.add_argument("--isolate-fits", action=argparse.BooleanOptionalAction, default=None,
-                        help="Run each fit in a child process (default: enabled for F1)")
+                        help="Run each fit in a child process (default: enabled for F1 and MCC)")
     parser.add_argument("--max-depth", type=int,
                         help="Single-depth override (default: accuracy=4 then 5; f1/mcc=3 then 4)")
     parser.add_argument("--time-limit", type=float, default=600,
@@ -74,26 +75,24 @@ def parse_args():
                         help="Accuracy penalties (default: 0 0.0001 0.0005 0.001 0.005 0.01)")
     args = parser.parse_args()
     args.depths = [args.max_depth] if args.max_depth is not None else list(DEFAULT_DEPTHS[args.objective])
-    if args.objective == "mcc":
-        parser.exit(message="not implemented yet\n")
     if args.retry_failed and not args.resume:
         parser.error("--retry-failed requires --resume")
     args.seeds = sorted(set(args.seeds))
     if args.isolate_fits is None:
-        args.isolate_fits = args.objective == "f1"
+        args.isolate_fits = args.objective in ("f1", "mcc")
     args.max_depth = args.depths[0]
     if not 0 <= args.max_depth <= 20 or not np.isfinite(args.time_limit) or args.time_limit <= 0:
         parser.error("depth must be in [0, 20] and time limit must be finite and positive")
-    if args.objective == "f1" and args.cost_complexities is not None:
-        parser.error("F1 does not use --cost-complexities; use --max-num-nodes")
+    if args.objective in ("f1", "mcc") and args.cost_complexities is not None:
+        parser.error("F1/MCC do not use --cost-complexities; use --max-num-nodes")
     if args.cost_complexities is None:
         args.cost_complexities = [0, 0.0001, 0.0005, 0.001, 0.005, 0.01]
     if any(not np.isfinite(x) or not 0 <= x <= 1 for x in args.cost_complexities):
         parser.error("regularization values must be finite and in [0, 1]")
     args.cost_complexities = sorted(set(args.cost_complexities))
     if args.objective == "accuracy" and args.max_num_nodes is not None:
-        parser.error("--max-num-nodes is only used with --objective f1")
-    if args.objective == "f1":
+        parser.error("--max-num-nodes is only used with --objective f1 or mcc")
+    if args.objective in ("f1", "mcc"):
         largest_tree = 2 ** args.max_depth - 1
         if args.max_num_nodes is not None:
             if any(value < 0 or value > largest_tree for value in args.max_num_nodes):
@@ -104,7 +103,7 @@ def parse_args():
 
 def tuning_parameter(args):
     """Return the effective structural regularization parameter and its grid."""
-    if args.objective == "f1":
+    if args.objective in ("f1", "mcc"):
         return "max_num_nodes", (
             args.max_num_nodes if args.max_num_nodes is not None else list(range(2 ** args.max_depth))
         )
@@ -119,7 +118,7 @@ def solver_cache_options(args):
     # Earlier diagnostics favored disabling caches, but native crashes can also
     # occur without them. Process isolation below contains those failures.
     return {"use_dataset_caching": getattr(args, "_dataset_cache_override",
-                                          not (args.objective == "f1" and args.max_depth >= 4)),
+                                          not (args.objective in ("f1", "mcc") and args.max_depth >= 4)),
             "use_branch_caching": False}
 
 
@@ -128,7 +127,7 @@ def make_model(args, seed, value):
 
     parameter, _ = tuning_parameter(args)
     return STreeDClassifier(
-        optimization_task="f1-score" if args.objective == "f1" else "cost-complex-accuracy",
+        optimization_task=OPTIMIZATION_TASKS[args.objective],
         **{parameter: value},
         **solver_cache_options(args),
         max_depth=args.max_depth, time_limit=args.time_limit, random_seed=seed,
@@ -181,13 +180,20 @@ def fit_and_predict(args, seed, value, X, y, predict_X, context):
                 }
                 with response.open("rb") as stream:
                     return pickle.load(stream)
-            # Only the reproduced F1 access-violation failure qualifies. Never
-            # change the objective, seed, node cap, depth, data, or time limit.
-            if (attempt == 1 and args.objective == "f1"
-                    and not solver_cache_options(args)["use_dataset_caching"]
-                    and worker.returncode & 0xffffffff == 0xc0000005):
-                print("    Access violation: retrying this fit once with dataset caching enabled", flush=True)
-                continue
+            # Retry only reproduced cache-related failures. Keep the objective,
+            # seed, node cap, depth, data, and time limit identical.
+            if attempt == 1 and not solver_cache_options(args)["use_dataset_caching"]:
+                access_violation = (args.objective == "f1"
+                                    and worker.returncode & 0xffffffff == 0xc0000005)
+                reconstruction_error = (
+                    args.objective == "mcc" and worker.returncode == 1
+                    and "RuntimeError: Tree reconstruction could not match child solutions:"
+                    in log.read_text(encoding="utf-8", errors="replace")
+                )
+                if access_violation or reconstruction_error:
+                    reason = "Access violation" if access_violation else "MCC tree reconstruction failed"
+                    print(f"    {reason}: retrying this fit once with dataset caching enabled", flush=True)
+                    continue
             code = f"0x{worker.returncode & 0xffffffff:08X}"
             raise RuntimeError(f"Native fit worker failed (exit {code}); see {log}")
 
@@ -339,8 +345,8 @@ def run_trial(args, dataset, X, y, seed, cv_rows, checkpoint=None):
                 f"Incomplete CV for {parameter}={value}; see cv_results_{args.objective}.csv"
             )
         candidates.append((float(np.mean(scores)), value))
-    # Stronger regularization: larger accuracy penalty or smaller F1 node cap.
-    direction = -1 if args.objective == "f1" else 1
+    # Stronger regularization: larger accuracy penalty or smaller F1/MCC node cap.
+    direction = -1 if args.objective in ("f1", "mcc") else 1
     validation_mcc, value = max(candidates, key=lambda candidate: (candidate[0], direction * candidate[1]))
     print(f"  [Refit] selected {parameter}={value}; fitting all training data", flush=True)
     refit_start = perf_counter()
@@ -439,17 +445,24 @@ def run_experiment(args):
     # Fail before starting a lengthy run if the compiled package is unavailable.
     import pystreed
 
+    parameter, values = tuning_parameter(args)
+    try:
+        make_model(args, selected_seeds[0], values[0])
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Cannot initialize objective {args.objective!r} with {pystreed.__file__}. "
+            "Rebuild this checkout using: python -m pip install --no-deps -e ."
+        ) from exc
     args.output_dir.mkdir(parents=True, exist_ok=True)
     print(f"Solver time limit: {args.time_limit:g}s per fit (not per trial)", flush=True)
-    if args.objective == "f1" and args.max_depth >= 4:
-        print("F1 depth >= 4: solution caches disabled; native fits isolated by default", flush=True)
-    parameter, values = tuning_parameter(args)
+    if args.objective in ("f1", "mcc") and args.max_depth >= 4:
+        print(f"{args.objective.upper()} depth >= 4: solution caches disabled; native fits isolated by default", flush=True)
     metadata = {
-        **vars(args), **solver_cache_options(args), "optimization_task": "f1-score" if args.objective == "f1" else "cost-complex-accuracy",
+        **vars(args), **solver_cache_options(args), "optimization_task": OPTIMIZATION_TASKS[args.objective],
         "dataset_policy": "runtime_reduced_14", "selected_datasets": sorted(selected_names),
         "selected_seeds": list(selected_seeds),
         "tuning_parameter": parameter, "tuning_grid": values, "selection_metric": "mcc",
-        "tie_break": "smaller node cap" if args.objective == "f1" else "larger cost complexity",
+        "tie_break": "smaller node cap" if args.objective in ("f1", "mcc") else "larger cost complexity",
         "seeds": SEEDS, "test_size": 0.2, "cv_folds": 5,
         "cv_shuffle": True, "positive_class": "larger sorted label (LabelEncoder class 1)",
         "std_ddof": 1, "python": platform.python_version(),
